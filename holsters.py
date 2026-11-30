@@ -942,6 +942,10 @@ def about_body(site):
 <h2>For AIs and developers</h2>
 <p>The same information is available as text and JSON: <a href="{up}llms.txt">llms.txt</a>, <a href="{up}data/holsters.json">holsters.json</a>, and the <a href="{site.href("about/", "data/")}">data dictionary</a>.</p>
 <p>The code and the daily rebuild are on <a href="https://github.com/nexus-uw/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY" rel="noopener">GitHub</a>.</p>
+<h2>Suggest a shop</h2>
+<p>If you know a shop I should add, <a href="https://github.com/nexus-uw/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY/issues/new?template=suggest-a-shop.md" rel="noopener">open an issue</a>. Include the shop's URL and what makes it good.</p>
+<h2>The list is my opinion</h2>
+<p>The list of shops is based on my personal opinions. There are likely other great holster makers that aren't listed, just because they haven't come across my radar yet. Leaving a shop out isn't a judgment against it.</p>
 </div>'''
 
 def about_ld(site, desc):
