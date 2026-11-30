@@ -816,6 +816,7 @@ def layout(site, path, title, desc, h1, crumbs, body, ld="", noindex=False, extr
                     for i, (n, u) in enumerate(crumbs))
     if not noindex:
         site.urls.append(path)
+    about_current = ' aria-current="page"' if path == "about/" else ""
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
@@ -825,10 +826,10 @@ def layout(site, path, title, desc, h1, crumbs, body, ld="", noindex=False, extr
 <link rel="canonical" href="{E(site.abs(path))}">{'<meta name="robots" content="noindex">' if noindex else ''}
 <meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{E(site.abs(path))}">
 <link rel="stylesheet" href="{up}assets/style.css">{extra_head}{ld}</head><body>
-<header class="top"><a class="brand" href="{site.href(path, '')}">{SITE_NAME}</a><nav aria-label="Holster types">{nav} <a href="{site.href(path, 'make/')}">By gun</a></nav></header>
+<header class="top"><a class="brand" href="{site.href(path, '')}">{SITE_NAME}</a><nav aria-label="Site"><a href="{site.href(path, 'about/')}"{about_current}>About</a></nav><nav aria-label="Holster types">{nav} <a href="{site.href(path, 'make/')}">By gun</a></nav></header>
 <nav class="crumbs" aria-label="Breadcrumb">{bc}</nav>
 <main><h1>{E(h1)}</h1>{body}</main>
-<footer><p>Prices, stock and shipping times are copied from each shop and may be out of date. Data: <a href="{up}data/holsters.json">holsters.json</a> · <a href="{site.href(path, 'data/')}">data dictionary</a> · <a href="{up}llms.txt">llms.txt</a></p></footer>
+<footer><p>Prices, stock and shipping times are copied from each shop and may be out of date. <a href="{site.href(path, 'about/')}">About</a> · Data: <a href="{up}data/holsters.json">holsters.json</a> · <a href="{site.href(path, 'data/')}">data dictionary</a> · <a href="{up}llms.txt">llms.txt</a></p></footer>
 </body></html>'''
 
 def links_html(site, path, title, links):
@@ -919,6 +920,38 @@ def desc_for(label, items):
     lo = min((p["price_min"] for p in ins), default=0)
     return (f"Compare {len(ins)} in-stock {label} from {', '.join(shops)}. "
             f"Filter by gun, carry style and shipping speed{f'; prices from ${lo:,.0f}' if lo else ''}.")
+
+def about_body(site):
+    """Prose for /about/. Shop links come from SITES; internal links stay relative."""
+    shops = "".join(f'<li><a href="{E(s["url"])}" rel="noopener">{E(s["name"])}</a></li>' for s in SITES)
+    up = "../"
+    return f'''<div class="about">
+<p class="bot-label"><span class="bot-text">BOT TEXT</span></p>
+<p>Holster searches are buried in SEO spam. Checking each shop by hand for one gun and one configuration is tedious. This site indexes only a hand-picked set of shops, so those listings can be compared in one place.</p>
+<h2>Shops</h2>
+<p>The index covers these shops:</p>
+<ul>{shops}</ul>
+<h2>How it works</h2>
+<p>An automated scraper reads each shop's public product data every day, around 5am Pacific, and the static site is rebuilt from that data. Prices, stock, and ship times can lag behind the shop, so confirm them on the shop's page before you buy.</p>
+<h2>What the filters mean</h2>
+<p>Carry type is how the holster is worn. IWB is inside the waistband. Appendix is the appendix position, and it is also inside the waistband. OWB is outside the waistband. Alt carry is shoulder, belly band, pocket, ankle, and chest. Duty/retention is open carry with a retention device, including thigh and drop-leg holsters.</p>
+<p>An IWB or appendix listing is never also duty. A thigh or drop-leg holster is duty, not alt carry. A paddle holster is OWB. A paddle that has ALS, SLS, or Level II/III retention is OWB and duty, and a duty holster can be OWB as well.</p>
+<p>Ship speed is the shop's stated lead time. Quick ship means under 5 days, then under 2 weeks, then under 4 weeks. In stock means at least one option can be bought now. The pages start with in-stock listings.</p>
+<h2>Disclaimers</h2>
+<p>This site is not affiliated with any of the shops. There are no affiliate links and no tracking. Trademarks belong to their owners.</p>
+<h2>For AIs and developers</h2>
+<p>The same information is available as text and JSON: <a href="{up}llms.txt">llms.txt</a>, <a href="{up}data/holsters.json">holsters.json</a>, and the <a href="{site.href("about/", "data/")}">data dictionary</a>.</p>
+<p>The code and the daily rebuild are on <a href="https://github.com/nexus-uw/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY" rel="noopener">GitHub</a>.</p>
+</div>'''
+
+def about_ld(site, desc):
+    crumbs = [("Home", ""), ("About", "about/")]
+    page = {"@context": "https://schema.org", "@type": "AboutPage", "name": "About",
+            "url": site.abs("about/"), "description": desc,
+            "isPartOf": {"@type": "WebSite", "name": SITE_NAME, "url": site.abs("")}}
+    bc = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
+        {"@type": "ListItem", "position": i + 1, "name": n, "item": site.abs(u)} for i, (n, u) in enumerate(crumbs)]}
+    return "".join(f'<script type="application/ld+json">{json.dumps(x).replace("</", "<\\/")}</script>' for x in (page, bc))
 
 def build():
     global MAX_ITEMS
@@ -1020,6 +1053,9 @@ def build():
                                                                        "listings": its}, separators=(",", ":")), encoding="utf-8")
     b.write("data/", layout(site, "data/", f"Data dictionary | {SITE_NAME}", "Field definitions for the holster index JSON data.",
                             "Data dictionary", [("Home", ""), ("Data", "data/")], DATA_DICT_HTML))
+    about_desc = "Why this holster index exists, which shops it covers, and how the filters work."
+    b.write("about/", layout(site, "about/", f"About | {SITE_NAME}", about_desc, "About",
+                             [("Home", ""), ("About", "about/")], about_body(site), about_ld(site, about_desc)))
     (DIST / "llms.txt").write_text(LLMS_TXT.format(base=site.base, when=when, n=len(items), shops=", ".join(shops),
                                                      cats="\n".join(f"- {site.base}/{s}/ : {h}" for k, l, s, h in CARRY),
                                                      catjson="\n".join(f"- {site.base}/data/category-{s}.json" for k, l, s, h in CARRY)),
@@ -1067,6 +1103,7 @@ LLMS_TXT = """# Holster Index
 
 ## Pages
 - {base}/ : home, links to everything
+- {base}/about/ : what this site is, which shops it covers, and how the filters work
 {cats}
 - {base}/make/ : all gun makes and models
 - {base}/make/<make>/ : holsters for one make, e.g. {base}/make/glock/
@@ -1157,6 +1194,8 @@ CSS = r""":root{color-scheme:light;--fg:#1c1c1c;--mut:#595959;--bg:#fafafa;--car
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--acc)}header.top{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;padding:.6rem .8rem;background:var(--header);border-bottom:1px solid var(--line)}
 .brand{font-weight:700;color:var(--fg);text-decoration:none}header nav{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.9rem}
+.bot-text{display:inline-block;margin:0 0 .9rem;padding:.3rem .7rem;font-weight:800;letter-spacing:.08em;font-size:.8rem;line-height:1.2;border-radius:4px;background:var(--fg);color:var(--bg);border:2px solid var(--fg)}
+.about p,.about li{max-width:68ch}.about h2{margin:1.15rem 0 .25rem;font-size:1.05rem}.about ul{padding-left:1.2rem;margin:.3rem 0 .8rem}
 .crumbs{padding:.4rem .8rem;font-size:.85rem;color:var(--mut)}main{padding:0 .8rem 2rem;max-width:1400px;margin:0 auto}
 h1{font-size:1.35rem;margin:.4rem 0}h2{font-size:1.1rem}.intro,.meta{color:var(--mut)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
