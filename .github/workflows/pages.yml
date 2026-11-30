@@ -1,0 +1,102 @@
+name: Deploy holster index
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: "0 13 * * *"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Back up committed product data
+        run: cp data/products.json /tmp/products.json.committed
+
+      - name: Scrape shops
+        id: scrape
+        timeout-minutes: 30
+        continue-on-error: true
+        run: python3 holsters.py scrape
+
+      - name: Keep the scrape only when it is healthy
+        run: |
+          python3 - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+
+          outcome = os.environ.get("SCRAPE_OUTCOME", "")
+          committed = json.loads(Path("/tmp/products.json.committed").read_text(encoding="utf-8"))
+          old_n = len(committed["products"])
+
+          def restore(reason):
+              print(reason)
+              subprocess.check_call(["git", "checkout", "--", "data/products.json"])
+              return
+
+          if outcome != "success":
+              restore(f"scrape did not succeed (outcome={outcome}); restoring committed data/products.json ({old_n} listings)")
+              sys.exit(0)
+          try:
+              new = json.loads(Path("data/products.json").read_text(encoding="utf-8"))
+              new_n = len(new["products"])
+          except Exception as e:
+              restore(f"scraped data/products.json is unreadable ({e}); restoring committed file ({old_n} listings)")
+              sys.exit(0)
+          # "more than 30% below" — keep a count that is exactly 70% of the committed file
+          if new_n < old_n * 0.7:
+              restore(f"listing count {new_n} is more than 30% below committed {old_n}; restoring committed file")
+              sys.exit(0)
+          print(f"keeping scraped data: {old_n} -> {new_n} listings")
+          PY
+        env:
+          SCRAPE_OUTCOME: ${{ steps.scrape.outcome }}
+
+      - name: Build site
+        run: python3 holsters.py build --base-url=https://nexus-uw.github.io/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY
+
+      - name: Commit refreshed product data
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          if git diff --quiet -- data/products.json; then
+            echo "data/products.json unchanged; nothing to commit"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/products.json
+          git commit -m "Update data/products.json from scrape [skip ci]"
+          git push origin HEAD:main
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
