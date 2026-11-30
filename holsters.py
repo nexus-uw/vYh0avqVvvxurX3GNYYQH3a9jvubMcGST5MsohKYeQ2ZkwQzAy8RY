@@ -577,28 +577,87 @@ CARRY = [  # key, label, url slug, page heading
     ("iwb", "IWB", "iwb", "IWB (inside-the-waistband) holsters"),
     ("aiwb", "Appendix (AIWB)", "appendix-aiwb", "Appendix (AIWB) holsters"),
     ("owb", "OWB", "owb", "OWB (outside-the-waistband) holsters"),
-    ("alt", "Alt carry", "alt-carry", "Alt carry holsters: shoulder, belly band, pocket, ankle, chest, thigh"),
+    ("alt", "Alt carry", "alt-carry", "Alt carry holsters: shoulder, belly band, pocket, ankle, chest"),
     ("duty", "Duty / retention", "duty-retention", "Duty and retention holsters (non-concealed)"),
 ]
 CARRY_LABEL = {k: l for k, l, _, _ in CARRY}
 CARRY_SLUG = {k: s for k, _, s, _ in CARRY}
-ALT_RX = re.compile(r"shoulder|belly ?band|\bbelly\b|pocket|ankle|chest|thigh|drop[ -]?(?:leg|rig)|leg (?:strap|shroud|harness)", re.I)
-DUTY_RX = re.compile(r"\bduty\b|level\s*(?:ii|iii|2|3)\b|\btactical\b|\bsls\b|drop[ -]?rig|thigh|retention level|subcategory:tactical", re.I)
+# Alt carry is shoulder, belly band, pocket, ankle, and chest. Thigh and drop-leg are duty.
+ALT_RX = re.compile(r"shoulder|belly ?band|\bbelly\b|\bpocket\b|\bankle\b|\bchest\b", re.I)
+THIGH_RX = re.compile(r"thigh|drop[ -]?leg|drop[ -]?rig|leg[ -](?:strap|shroud|harness)", re.I)
+IWB_RX = re.compile(r"\biwb\b|inside[ -]the[ -]waist|inside waistband|carry type_inside|holster ride_inside", re.I)
+AIWB_RX = re.compile(r"\baiwb\b|\bappendix\b", re.I)
+OWB_RX = re.compile(r"\bowb\b|outside[ -]the[ -]waist|outside waistband|carry type_outside|paddle|belt slide|mid[ -]ride|low[ -]ride|hi[ -]ride", re.I)
+PADDLE_RX = re.compile(r"paddle", re.I)
+# Active retention. GLS and "heavy duty" materials are not this.
+RETENTION_RX = re.compile(r"\bals\b|\bsls\b|level\s*(?:ii|iii|2|3)\b", re.I)
+# Safariland ALS/SLS duty models, including RDSO / STX / nylon / Cordura suffixes.
+DUTY_MODEL_RX = re.compile(r"\b(?:6280|6354|6360|6390|7360|7390)(?!\d)", re.I)
+MODEL_NUM_TITLE_RX = re.compile(r"^(?:model\s+)?\d{3,5}\w*", re.I)
 
 def carry_of(p):
-    tags = " ".join(p.get("tags") or [])
-    meta_t = f"{p['title']} {p.get('type','')} {tags}"
-    full = f"{meta_t} {p.get('body','')[:500]}"
+    """Carry labels shared by the category pages and the /app/ filter.
+
+    Thigh and drop-leg holsters are duty, not alt. A paddle is OWB, and also duty when
+    it has ALS/SLS or Level II/III retention. Safariland Schema is IWB. IWB and AIWB
+    are never duty. T.REX Arms: only the Titan (Level 2) is duty, and it is also OWB.
+    """
+    tags = [t for t in (p.get("tags") or []) if not t.startswith("BU:")]  # "BU: Duty Gear" is every Safariland item
+    tax = " ".join(tags)
+    title = p.get("title") or ""
+    typ = p.get("type") or ""
+    body = (p.get("body") or "")[:700]
+    meta = f"{title} {typ} {tax}"
+    site = p.get("site") or ""
+    concealment = "Subcategory:Concealment" in tags or "Holster Type_Concealment" in tax
+
+    head = f"{title} {typ} {tax}"
+    # Title, product type, and the shop's tags win. The description is only a fallback,
+    # so a cross-sell line ("looking for IWB versions") cannot relabel an OWB holster.
+    head_iwb = bool(IWB_RX.search(head) or re.search(r"\bschema\b", title, re.I))
+    head_owb = bool(OWB_RX.search(head))
+    head_aiwb = bool(AIWB_RX.search(head))
+    iwb = head_iwb or bool(IWB_RX.search(body) and not head_owb)
+    aiwb = head_aiwb or bool(AIWB_RX.search(body) and not head_owb)
+    if aiwb:
+        iwb = True  # appendix carry is inside the waistband
+    paddle = bool(PADDLE_RX.search(head) or (PADDLE_RX.search(body) and not head_iwb))
+    owb = head_owb or paddle or bool(OWB_RX.search(body) and not head_iwb)
+    # A hi-ride OWB that also lists "Holster Ride_Shoulder" is still a belt holster.
+    shoulder_mount = bool(re.search(r"holster ride_shoulder", tax, re.I)) and (owb or paddle)
+    alt = bool(ALT_RX.search(meta)) and not shoulder_mount
+    thigh = bool(THIGH_RX.search(meta))
+    retention = bool(RETENTION_RX.search(f"{title} {tax}"))
+    listed_model = bool(DUTY_MODEL_RX.search(title))
+    # "6354RDSO - ALS" and other model-number titles that name ALS/SLS or Level II/III.
+    model_num_title = bool(MODEL_NUM_TITLE_RX.match(title.strip()) and RETENTION_RX.search(title))
+    duty_tax = "Subcategory:Duty" in tags or "Holster Type_Duty" in tax or bool(re.search(r"\bduty rated\b", title, re.I))
+    titan = site == "T.REX Arms" and bool(re.search(r"\btitan\b", title, re.I))
+
+    duty = thigh or duty_tax or listed_model or titan
+    if model_num_title and not concealment:
+        duty = True
+    # SLS/ALS on a non-concealment Safariland holster (for example the RDSQ suppressor holster).
+    if site == "Safariland" and not concealment and retention:
+        duty = True
+    if paddle and retention:
+        duty = True
+    if titan:
+        owb = True
+    # Concealment is a hint that the holster is IWB or OWB, not a reason to call it duty.
+    if iwb or aiwb or (site == "T.REX Arms" and not titan):
+        duty = False
+
     c = []
-    if re.search(r"\b(a?iwb)\b|inside[ -]the[ -]waist|inside waistband|appendix|carry type_inside", full, re.I):
+    if iwb:
         c.append("iwb")
-    if re.search(r"\baiwb\b|appendix", full, re.I):
+    if aiwb:
         c.append("aiwb")
-    if re.search(r"\bowb\b|outside[ -]the[ -]waist|outside waistband|carry type_outside|paddle|belt slide|mid[ -]ride|low[ -]ride|hi[ -]ride", full, re.I):
+    if owb:
         c.append("owb")
-    if ALT_RX.search(meta_t):
+    if alt and not thigh:
         c.append("alt")
-    if DUTY_RX.search(meta_t) or "Subcategory:Duty" in tags or "Holster Type_Duty" in tags:
+    if duty:
         c.append("duty")
     return c
 
@@ -759,6 +818,9 @@ def layout(site, path, title, desc, h1, crumbs, body, ld="", noindex=False, extr
         site.urls.append(path)
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fafafa">
+<meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
 <title>{E(title)}</title><meta name="description" content="{E(desc)}">
 <link rel="canonical" href="{E(site.abs(path))}">{'<meta name="robots" content="noindex">' if noindex else ''}
 <meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{E(site.abs(path))}">
@@ -989,7 +1051,7 @@ Per-type subsets: <code>data/category-&lt;type&gt;.json</code>.</p>
 <tr><td>in_stock</td><td>bool</td><td>At least one variant can be bought now.</td></tr>
 <tr><td>quick_ship</td><td>bool</td><td>The shop labels the product Quick Ship.</td></tr>
 <tr><td>ship_days</td><td>int or null</td><td>Approximate business days until it ships, from the shop's stated lead time. Null when unknown.</td></tr>
-<tr><td>carry</td><td>list</td><td>Holster types: iwb, aiwb, owb, alt (shoulder, belly band, pocket, ankle, chest, thigh), duty (retention / non-concealed).</td></tr>
+<tr><td>carry</td><td>list</td><td>Holster types: iwb, aiwb, owb, alt (shoulder, belly band, pocket, ankle, chest), duty (open-carry retention, including thigh and drop-leg). A listing is never both iwb/aiwb and duty.</td></tr>
 <tr><td>makes</td><td>list</td><td>Gun makes the holster fits, normalized (e.g. H&amp;K, S&amp;W, Sig Sauer).</td></tr>
 <tr><td>models</td><td>list</td><td>"Make|Model" keys, normalized (e.g. "Glock|Glock 19", "H&amp;K|VP9").</td></tr>
 <tr><td>options</td><td>list</td><td>Every option the shop offers (name and values), such as hand, color, mount, light.</td></tr>
@@ -1090,28 +1152,30 @@ if(cfg.items)init(cfg.items);
 else fetch(cfg.src).then(r=>r.json()).then(d=>init(d.listings)).catch(e=>{$('meta').textContent='Could not load data ('+e+'). Serve the site with: python3 -m http.server -d dist'});
 })();"""
 
-CSS = r""":root{--fg:#1c1c1c;--mut:#666;--bg:#fafafa;--card:#fff;--line:#ddd;--acc:#0b5cad}
+CSS = r""":root{color-scheme:light;--fg:#1c1c1c;--mut:#595959;--bg:#fafafa;--card:#fff;--header:#fff;--line:#cfcfcf;--acc:#0b5cad;--badge-bg:#e7eef8;--badge-fg:#1a1a1a;--quick-bg:#d8f3dc;--quick-fg:#0f5c28;--ok:#146c2e;--out:#b42318;--field-bg:#fff;--field-fg:#1c1c1c;--field-border:#767676;--btn-bg:#f2f2f2;--btn-fg:#1c1c1c;--img-bg:#fff;--chip:#fff}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--fg:#f2f3f5;--mut:#c5cad3;--bg:#14171c;--card:#232830;--header:#1b1f26;--line:#7d8694;--acc:#9ecbff;--badge-bg:#2c4460;--badge-fg:#e8f2ff;--quick-bg:#1a4a30;--quick-fg:#c8f5d4;--ok:#8ee0a8;--out:#ffb4ab;--field-bg:#12151a;--field-fg:#f2f3f5;--field-border:#9aa3b2;--btn-bg:#2c333d;--btn-fg:#f2f3f5;--img-bg:#f3f4f6;--chip:#2a3038}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
-a{color:var(--acc)}header.top{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;padding:.6rem .8rem;background:#fff;border-bottom:1px solid var(--line)}
+a{color:var(--acc)}header.top{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;padding:.6rem .8rem;background:var(--header);border-bottom:1px solid var(--line)}
 .brand{font-weight:700;color:var(--fg);text-decoration:none}header nav{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.9rem}
 .crumbs{padding:.4rem .8rem;font-size:.85rem;color:var(--mut)}main{padding:0 .8rem 2rem;max-width:1400px;margin:0 auto}
 h1{font-size:1.35rem;margin:.4rem 0}h2{font-size:1.1rem}.intro,.meta{color:var(--mut)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-details.filters{background:#fff;border:1px solid var(--line);border-radius:8px;padding:.5rem;margin:.5rem 0}
+details.filters{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.5rem;margin:.5rem 0;color:var(--fg)}
 details.filters summary{cursor:pointer;font-weight:600;padding:.3rem}
 #f{display:flex;flex-direction:column;gap:.5rem;margin-top:.4rem}
-#f input[type=search],#f select{width:100%;padding:.55rem;font-size:16px;border:1px solid #bbb;border-radius:6px;background:#fff}
+#f input[type=search],#f select{width:100%;padding:.55rem;font-size:16px;border:1px solid var(--field-border);border-radius:6px;background:var(--field-bg);color:var(--field-fg)}
 #f fieldset{border:0;padding:0;margin:0;display:flex;flex-wrap:wrap;gap:.3rem .9rem}.chk{display:flex;gap:.35rem;align-items:center}
-#clear{padding:.5rem 1rem;border:1px solid #bbb;border-radius:6px;background:#f2f2f2;font-size:15px}
+#clear{padding:.5rem 1rem;border:1px solid var(--field-border);border-radius:6px;background:var(--btn-bg);color:var(--btn-fg);font-size:15px}
 .grid{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.6rem}
-.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;height:100%;display:flex;flex-direction:column}
-.card img{width:100%;height:auto;aspect-ratio:1;object-fit:contain;background:#fff;display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;overflow:hidden;height:100%;display:flex;flex-direction:column;color:var(--fg)}
+.card img{width:100%;height:auto;aspect-ratio:1;object-fit:contain;background:var(--img-bg);display:block}
 .card .in{padding:.5rem;font-size:.85rem}.card h3{font-size:.92rem;margin:.3rem 0}.price{font-weight:700;margin:.2rem 0}
-.badges{display:flex;flex-wrap:wrap;gap:.25rem;margin:0}.badge{background:#eef;border-radius:4px;padding:0 .3rem}.quick{background:#dfd}
-.ok{color:#17702d}.out{color:#a11}.ship,.carry,.opts{color:var(--mut)}.v{padding-left:1rem;margin:.3rem 0}
-.links ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:.4rem}.links li{background:#fff;border:1px solid var(--line);border-radius:6px;padding:.3rem .55rem}
+.badges{display:flex;flex-wrap:wrap;gap:.25rem;margin:0}.badge{background:var(--badge-bg);color:var(--badge-fg);border-radius:4px;padding:0 .3rem}.quick{background:var(--quick-bg);color:var(--quick-fg)}
+.ok{color:var(--ok)}.out{color:var(--out)}.ship,.carry,.opts{color:var(--mut)}.v{padding-left:1rem;margin:.3rem 0}
+.links ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:.4rem}.links li{background:var(--chip);border:1px solid var(--line);border-radius:6px;padding:.3rem .55rem}
 .n{color:var(--mut);font-size:.8rem}footer{padding:1rem .8rem;color:var(--mut);font-size:.8rem;border-top:1px solid var(--line)}
-table.dd{border-collapse:collapse;width:100%;background:#fff}table.dd td,table.dd th{border:1px solid var(--line);padding:.35rem;text-align:left;vertical-align:top}
+table.dd{border-collapse:collapse;width:100%;background:var(--card);color:var(--fg)}table.dd td,table.dd th{border:1px solid var(--line);padding:.35rem;text-align:left;vertical-align:top}
+code{color:inherit}
 @media (min-width:720px){details.filters summary{display:none}
  #f{flex-direction:row;flex-wrap:wrap;align-items:center}#f label{flex:0 1 auto}#f label.grow{flex:1 1 280px}#f select{width:auto}
  .grid{grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:.8rem}h1{font-size:1.6rem}}
