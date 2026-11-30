@@ -2,9 +2,9 @@ name: Deploy holster index
 
 on:
   push:
-    # main is requested; master is the repository default branch and the only
-    # branch the github-pages environment allows to deploy.
-    branches: [main, master]
+    # master is the default branch and the only branch the github-pages
+    # environment allows to deploy. Scheduled runs also use that branch.
+    branches: [master]
   workflow_dispatch:
   schedule:
     - cron: "0 13 * * *"
@@ -16,12 +16,11 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   deploy:
-    # A push to main still triggers this workflow, but Pages rejects that
-    # branch. Schedule and dispatch run against the default branch (master).
+    # Pages rejects every branch except the default branch.
     if: github.ref_name == 'master'
     runs-on: ubuntu-latest
     environment:
@@ -41,7 +40,7 @@ jobs:
 
       - name: Scrape shops
         id: scrape
-        timeout-minutes: 30
+        timeout-minutes: 20
         continue-on-error: true
         run: python3 holsters.py scrape
 
@@ -79,7 +78,7 @@ jobs:
           SCRAPE_OUTCOME: ${{ steps.scrape.outcome }}
 
       - name: Build site
-        run: python3 holsters.py build --base-url=https://nexus-uw.github.io/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY
+        run: python3 holsters.py build --base-url=https://ramsay.xyz/vYh0avqVvvxurX3GNYYQH3a9jvubMcGST5MsohKYeQ2ZkwQzAy8RY
 
       - name: Commit refreshed product data
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -92,7 +91,7 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data/products.json
           git commit -m "Update data/products.json from scrape [skip ci]"
-          git push origin HEAD:master HEAD:main
+          git push origin HEAD:master
 
       - name: Configure Pages
         uses: actions/configure-pages@v5
