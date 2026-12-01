@@ -820,13 +820,18 @@ def layout(site, path, title, desc, h1, crumbs, body, ld="", noindex=False, extr
     return f'''<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#fafafa">
-<meta name="theme-color" content="#14171c" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F4EFE4">
+<meta name="theme-color" content="#16140F" media="(prefers-color-scheme: dark)">
 <title>{E(title)}</title><meta name="description" content="{E(desc)}">
+<link rel="icon" href="{up}assets/favicon-32.png" type="image/png" sizes="32x32">
+<link rel="apple-touch-icon" href="{up}assets/apple-touch-icon.png" sizes="180x180">
 <link rel="canonical" href="{E(site.abs(path))}">{'<meta name="robots" content="noindex">' if noindex else ''}
 <meta property="og:title" content="{E(title)}"><meta property="og:description" content="{E(desc)}"><meta property="og:url" content="{E(site.abs(path))}">
+<meta property="og:image" content="{E(site.abs("assets/logo-512.webp"))}">
+<meta property="og:image:width" content="512"><meta property="og:image:height" content="512">
+<meta property="og:image:alt" content="Holster Index mascot">
 <link rel="stylesheet" href="{up}assets/style.css">{extra_head}{ld}</head><body>
-<header class="top"><a class="brand" href="{site.href(path, '')}">{SITE_NAME}</a><nav aria-label="Site"><a href="{site.href(path, 'about/')}"{about_current}>About</a></nav><nav aria-label="Holster types">{nav} <a href="{site.href(path, 'make/')}">By gun</a></nav></header>
+<header class="top"><a class="brand" href="{site.href(path, '')}"><img class="logo" src="{up}assets/logo-256.webp" width="40" height="40" alt="Holster Index mascot">{SITE_NAME}</a><nav aria-label="Site"><a href="{site.href(path, 'about/')}"{about_current}>About</a></nav><nav aria-label="Holster types">{nav} <a href="{site.href(path, 'make/')}">By gun</a></nav></header>
 <nav class="crumbs" aria-label="Breadcrumb">{bc}</nav>
 <main><h1>{E(h1)}</h1>{body}</main>
 <footer><p>Prices, stock and shipping times are copied from each shop and may be out of date. <a href="{site.href(path, 'about/')}">About</a> · Data: <a href="{up}data/holsters.json">holsters.json</a> · <a href="{site.href(path, 'data/')}">data dictionary</a> · <a href="{up}llms.txt">llms.txt</a></p></footer>
@@ -986,6 +991,8 @@ def build():
     (DIST / "assets").mkdir(parents=True)
     (DIST / "assets" / "app.js").write_text(APP_JS, encoding="utf-8")
     (DIST / "assets" / "style.css").write_text(CSS, encoding="utf-8")
+    for name in ("logo-256.webp", "logo-512.webp", "favicon-32.png", "apple-touch-icon.png"):
+        (DIST / "assets" / name).write_bytes((Path("assets") / name).read_bytes())
     b = Builder(site, items, models, makes, when)
     make_count = {m: sum(1 for p in items if m in p["makes"]) for m in makes}
     carry_links = [(h, s + "/", sum(1 for p in items if k in p["carry"])) for k, l, s, h in CARRY]
@@ -1193,11 +1200,11 @@ if(cfg.items)init(cfg.items);
 else fetch(cfg.src).then(r=>r.json()).then(d=>init(d.listings)).catch(e=>{$('meta').textContent='Could not load data ('+e+'). Serve the site with: python3 -m http.server -d dist'});
 })();"""
 
-CSS = r""":root{color-scheme:light;--fg:#1c1c1c;--mut:#595959;--bg:#fafafa;--card:#fff;--header:#fff;--line:#cfcfcf;--acc:#0b5cad;--badge-bg:#e7eef8;--badge-fg:#1a1a1a;--quick-bg:#d8f3dc;--quick-fg:#0f5c28;--ok:#146c2e;--out:#b42318;--field-bg:#fff;--field-fg:#1c1c1c;--field-border:#767676;--btn-bg:#f2f2f2;--btn-fg:#1c1c1c;--img-bg:#fff;--chip:#fff}
-@media (prefers-color-scheme:dark){:root{color-scheme:dark;--fg:#f2f3f5;--mut:#c5cad3;--bg:#14171c;--card:#232830;--header:#1b1f26;--line:#7d8694;--acc:#9ecbff;--badge-bg:#2c4460;--badge-fg:#e8f2ff;--quick-bg:#1a4a30;--quick-fg:#c8f5d4;--ok:#8ee0a8;--out:#ffb4ab;--field-bg:#12151a;--field-fg:#f2f3f5;--field-border:#9aa3b2;--btn-bg:#2c333d;--btn-fg:#f2f3f5;--img-bg:#f3f4f6;--chip:#2a3038}}
+CSS = r""":root{color-scheme:light;--fg:#1C1A14;--mut:#6B5A3C;--bg:#F4EFE4;--card:#FFFCF6;--header:#FFFCF6;--line:#D4C4A8;--acc:#B44810;--acc2:#4A5C28;--badge-bg:#EFE4D0;--badge-fg:#1C1A14;--quick-bg:#E4EBD6;--quick-fg:#2C4014;--ok:#4A5C28;--out:#9A3412;--field-bg:#FFFCF6;--field-fg:#1C1A14;--field-border:#6B5A3C;--btn-bg:#EFE6D6;--btn-fg:#1C1A14;--img-bg:#FFFCF6;--chip:#FFFCF6}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--fg:#F0E6D4;--mut:#A89470;--bg:#16140F;--card:#242018;--header:#242018;--line:#3A3428;--acc:#E07030;--acc2:#A8B86A;--badge-bg:#3A3428;--badge-fg:#F0E6D4;--quick-bg:#2A3218;--quick-fg:#D5E2A4;--ok:#A8B86A;--out:#F0A090;--field-bg:#16140F;--field-fg:#F0E6D4;--field-border:#A89470;--btn-bg:#2E2920;--btn-fg:#F0E6D4;--img-bg:#FFFCF6;--chip:#242018}}
 *{box-sizing:border-box}body{margin:0;font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--fg);background:var(--bg)}
 a{color:var(--acc)}header.top{display:flex;flex-wrap:wrap;gap:.4rem 1rem;align-items:center;padding:.6rem .8rem;background:var(--header);border-bottom:1px solid var(--line)}
-.brand{font-weight:700;color:var(--fg);text-decoration:none}header nav{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.9rem}
+.brand{display:inline-flex;align-items:center;gap:.45rem;font-weight:700;color:var(--fg);text-decoration:none}.logo{width:40px;height:40px;border-radius:50%;display:block;flex:none}header nav{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.9rem}
 .bot-text{display:inline-block;margin:0 0 .9rem;padding:.3rem .7rem;font-weight:800;letter-spacing:.08em;font-size:.8rem;line-height:1.2;border-radius:4px;background:var(--fg);color:var(--bg);border:2px solid var(--fg)}
 .about p,.about li{max-width:68ch}.about h2{margin:1.15rem 0 .25rem;font-size:1.05rem}.about ul{padding-left:1.2rem;margin:.3rem 0 .8rem}
 .crumbs{padding:.4rem .8rem;font-size:.85rem;color:var(--mut)}main{padding:0 .8rem 2rem;max-width:1400px;margin:0 auto}
