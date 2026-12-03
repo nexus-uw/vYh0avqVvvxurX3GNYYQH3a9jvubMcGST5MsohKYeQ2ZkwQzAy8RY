@@ -931,6 +931,8 @@ def about_body(site):
     shops = "".join(f'<li><a href="{E(s["url"])}" rel="noopener">{E(s["name"])}</a></li>' for s in SITES)
     up = "../"
     return f'''<div class="about">
+    <div>I found it pointless to Google holster manufactures for specific makes and models. All the search results end up being the same 5-10 sites that say they will make anything, but only produce middling garbage.
+    Over time, I have built my own list of sites to check, but still that requires clicking through all of them to see if they do any cool ones. So instead, I told the bots to do it for me. This is that.</div>
 <p class="bot-label"><span class="bot-text">BOT TEXT</span></p>
 <p>Holster searches are buried in SEO spam. Checking each shop by hand for one gun and one configuration is tedious. This site indexes only a hand-picked set of shops, so those listings can be compared in one place.</p>
 <h2>Shops</h2>
