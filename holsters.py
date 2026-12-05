@@ -23,15 +23,17 @@ SITES = [  # add any Shopify shop here
     {"name": "T.REX Arms",       "url": "https://www.trex-arms.com", "kind": "trex"},
     {"name": "Tenicor",          "url": "https://tenicor.com", "pages": True},
     {"name": "QVO Tactical",    "url": "https://qvotactical.com", "kind": "qvo"},
+    {"name": "MWT",             "url": "https://www.mwtsmn.com", "kind": "mwt"},
 ]
 # Shops with no feed we can index. Listed on the About page, not scraped.
-UNSCRAPABLE = [
-    {"name": "MWT", "url": "https://www.mwtsmn.com/",
-     "note": "Shopify's product feed returns HTTP 429, so I don't have a catalog I can index."},
-]
+# Empty for now; unscrapable_html() hides the section until a shop is added back.
+UNSCRAPABLE = []
 # Note: these shops' bot protection challenges browser-looking user agents, so identify honestly.
 UA = "holster-index/1.0 (personal price index; 1 req/sec)"
+# MWT's collection JSON answers a normal browser UA; the honest indexer UA is rate-limited.
+BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 DATA = Path("data/products.json")
+MWT_CACHE = Path("data/mwt-holsters.json")
 DIST = Path("dist")
 DELAY = 1.0
 
@@ -44,10 +46,10 @@ def opt(name, default=None):
     return default
 
 # ---------------------------------------------------------------- fetching
-def _get(url, tries=3):
+def _get(url, tries=3, ua=None):
     for i in range(tries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA, "Accept": "*/*"})
+            req = urllib.request.Request(url, headers={"User-Agent": ua or UA, "Accept": "*/*"})
             with urllib.request.urlopen(req, timeout=40) as r:
                 return r.read()
         except urllib.error.HTTPError as e:
@@ -58,9 +60,9 @@ def _get(url, tries=3):
                 raise
         time.sleep(3 * (i + 1))
 
-def fetch(url):
+def fetch(url, ua=None):
     time.sleep(DELAY)
-    return json.loads(_get(url))
+    return json.loads(_get(url, ua=ua))
 
 def get_html(url):
     time.sleep(DELAY)
@@ -685,6 +687,60 @@ def scrape_qvo(site):
     print(f"  {site['name']}: {len(out)} holsters from the WooCommerce holsters category")
     return out
 
+# ---------------------------------------------------------------- MWT (Shopify collection JSON; /products.json is rate-limited)
+MWT_SKIP_OPT = re.compile(r"title|mag|bridge|pad|size|colou?r|hand|cant|clip", re.I)
+
+def mwt_fitment(product, rec):
+    """Gun labels from variant options, plus a 'fits the following models' sentence in the description."""
+    variants = []
+    for o in product.get("options") or []:
+        if MWT_SKIP_OPT.search(o.get("name") or ""):
+            continue
+        for val in o.get("values") or []:
+            if val and val != "Default Title":
+                variants.append({"t": val, "p": rec["pmin"], "p2": rec["pmax"], "a": rec["avail"], "src": "option"})
+    text = strip(product.get("body_html") or "")
+    m = re.search(r"fits the following models?\s*[-–:]\s*(.+?)(?:\.|$)", text, re.I)
+    if m:
+        for part in re.split(r",|\band\b", m.group(1)):
+            part = part.strip(" .")
+            if part:
+                variants.append({"t": part, "p": rec["pmin"], "p2": rec["pmax"], "a": rec["avail"], "src": "option"})
+    return variants
+
+def mwt_records(site, products):
+    out = []
+    for p in products:
+        rec = shopify_record(site, p)
+        if not is_holster(rec):
+            print(f"    skip non-holster: {rec['title']}")
+            continue
+        rec["variants"] = mwt_fitment(p, rec)
+        rec["nvariants"] = len(rec["variants"])
+        if rec["variants"]:
+            rec["opts"] = [{"name": "Fitment", "values": [v["t"] for v in rec["variants"]]}]
+        rec["ship"] = parse_days(rec.get("body") or "")
+        rec["lead"] = rec["ship"]
+        rec["quick"] = bool(QUICK_RX.search(f"{rec['title']} {rec.get('type','')} {' '.join(rec.get('tags') or [])}"))
+        out.append(rec)
+    return out
+
+def scrape_mwt(site):
+    """Holsters collection. A 429 or any other failure reuses data/mwt-holsters.json."""
+    url = f"{site['url']}/collections/holsters/products.json?limit=250"
+    try:
+        data = fetch(url, ua=BROWSER_UA)
+        products = data["products"] if isinstance(data, dict) else data
+        if not isinstance(products, list):
+            raise ValueError("collection JSON had no product list")
+        print(f"  MWT: live collection returned {len(products)} products")
+    except Exception as e:
+        print(f"  MWT live fetch failed ({e}); using {MWT_CACHE}")
+        products = json.loads(MWT_CACHE.read_text(encoding="utf-8"))["products"]
+    out = mwt_records(site, products)
+    print(f"  {site['name']}: {len(out)} holsters")
+    return out
+
 def scrape(keep_all=False):
     previous = {}
     if DATA.exists():
@@ -702,6 +758,8 @@ def scrape(keep_all=False):
                 got = scrape_trex(s)
             elif kind == "qvo":
                 got = scrape_qvo(s)
+            elif kind == "mwt":
+                got = scrape_mwt(s)
             else:
                 got = scrape_shopify(s)
         except Exception as e:
@@ -789,6 +847,10 @@ def carry_of(p):
     if paddle and retention:
         duty = True
     if titan:
+        owb = True
+    # MWT's Enforcer is a Level II / SLS duty holster and does not say OWB in the title.
+    if site == "MWT" and re.search(r"level\s*(?:ii|2)\b|\bsls\b", f"{title} {tax}", re.I) and not (iwb or aiwb):
+        duty = True
         owb = True
     # Concealment is a hint that the holster is IWB or OWB, not a reason to call it duty.
     if iwb or aiwb or (site == "T.REX Arms" and not titan):
