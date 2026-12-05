@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Holster index: scrape 5 holster shops and build a static, SEO-friendly site.
+"""Holster index: scrape holster shops and build a static, SEO-friendly site.
 
 Usage:
   python3 holsters.py scrape            # fetch live data into data/products.json
@@ -22,6 +22,12 @@ SITES = [  # add any Shopify shop here
     {"name": "LAS Concealment",  "url": "https://lasconcealment.com"},
     {"name": "T.REX Arms",       "url": "https://www.trex-arms.com", "kind": "trex"},
     {"name": "Tenicor",          "url": "https://tenicor.com", "pages": True},
+    {"name": "QVO Tactical",    "url": "https://qvotactical.com", "kind": "qvo"},
+]
+# Shops with no feed we can index. Listed on the About page, not scraped.
+UNSCRAPABLE = [
+    {"name": "MWT", "url": "https://www.mwtsmn.com/",
+     "note": "Shopify's product feed returns HTTP 429, so I don't have a catalog I can index."},
 ]
 # Note: these shops' bot protection challenges browser-looking user agents, so identify honestly.
 UA = "holster-index/1.0 (personal price index; 1 req/sec)"
@@ -557,14 +563,154 @@ def scrape_trex(site):
         })
     return out
 
+# ---------------------------------------------------------------- QVO Tactical (WooCommerce Store API, not Shopify)
+QVO_HOLSTER_CAT = "1708"  # the shop's "Holsters" category
+QVO_MAKE_CAT = re.compile(r"^(.+?)\s*\((iwb|owb)\)\s*$", re.I)
+
+def qvo_money(prices):
+    prices = prices or {}
+    unit = 10 ** int(prices.get("currency_minor_unit") or 2)
+    raw = prices.get("price") or prices.get("regular_price") or "0"
+    try:
+        return round(float(raw) / unit, 2)
+    except Exception:
+        return 0.0
+
+def qvo_make(cats):
+    """Gun make from a category like 'Glock (IWB)', not the holster-line categories."""
+    for name in cats:
+        m = QVO_MAKE_CAT.match(name.strip())
+        if not m:
+            continue
+        label = m.group(1).strip(' "“”')
+        if re.search(r"waistband|holster|kydex|discreet|wingman|secondary|minimal|pocket", label, re.I):
+            continue
+        found = detect_makes(label, title_only=True)
+        return found[0] if found else label
+    return ""
+
+def qvo_fitment(h, make, price, avail):
+    """WooCommerce product add-ons: the 'Firearm & Weapon Light' select is the fitment list."""
+    pending = None
+    for tok in re.findall(r"(<label\b[^>]*>.*?</label>|<select\b[^>]*>.*?</select>)", h, re.S | re.I):
+        if tok.lower().startswith("<label"):
+            pending = strip(tok)
+            continue
+        label, pending = pending or "", None
+        if not re.search(r"firearm|weapon|gun|pistol|handgun", label, re.I):
+            continue
+        opts = []
+        for raw in re.findall(r"<option[^>]*>(.*?)</option>", tok, re.S | re.I):
+            name = re.sub(r"\s*\(\s*\+\s*\$\s*[\d,.]+\s*\)\s*$", "", strip(raw)).strip()
+            if name and not re.match(r"select an option", name, re.I):
+                opts.append(name)
+        variants = []
+        known = detect_makes(make, title_only=True) if make else []
+        for o in opts:
+            mk = known[0] if known else ((detect_makes(o, title_only=True) or [make])[0] if make or detect_makes(o, title_only=True) else "")
+            if not mk:
+                continue
+            variants.append({"t": f"{mk} {o}".strip(), "p": price, "p2": price, "a": avail,
+                             "src": "fit-api", "make": mk, "model": o})
+        return label, variants
+    return "", []
+
+def scrape_qvo(site):
+    """Public WooCommerce Store API. Fitment options live on each product page."""
+    raw, page = [], 1
+    while page <= 20:
+        batch = fetch(f"{site['url']}/wp-json/wc/store/v1/products?category={QVO_HOLSTER_CAT}&per_page=100&page={page}")
+        if not isinstance(batch, list) or not batch:
+            break
+        raw += batch
+        if len(batch) < 100:
+            break
+        page += 1
+    seen, out = set(), []
+    for p in raw:
+        if p.get("id") in seen:
+            continue
+        seen.add(p.get("id"))
+        cats = [html.unescape(c.get("name") or "") for c in p.get("categories") or []]
+        slugs = " ".join(c.get("slug") or "" for c in p.get("categories") or [])
+        title = html.unescape(p.get("name") or "").strip()
+        make = qvo_make(cats)
+        bits = []
+        blob = f"{title} {' '.join(cats)}"
+        if re.search(r"appendix|appenidx", blob, re.I):
+            bits.append("Appendix")
+        if re.search(r"\biwb\b|inside-the-waistband", blob, re.I):
+            bits.append("IWB")
+        if re.search(r"\bowb\b|on-the-waistband", blob, re.I):
+            bits.append("OWB")
+        if re.search(r"pocket", blob, re.I):
+            bits.append("Pocket")
+        price = qvo_money(p.get("prices"))
+        avail = bool(p.get("is_in_stock"))
+        imgs = p.get("images") or []
+        rec = {
+            "site": site["name"], "id": str(p.get("id")), "handle": p.get("slug") or "",
+            "title": title, "url": p.get("permalink") or f"{site['url']}/product/{p.get('slug')}/",
+            "image": (imgs[0].get("src") if imgs else "") or "",
+            "type": "Holster " + " ".join(bits), "tags": cats + (["Quick Ship"] if "quick-ship" in slugs else []),
+            "vendor": site["name"], "body": strip(p.get("description") or "")[:700],
+            "pmin": price, "pmax": price, "avail": avail, "opts": [], "variants": [],
+            "nvariants": 0, "quick": "quick-ship" in slugs, "ship": None, "lead": None,
+        }
+        if not is_holster(rec):
+            print(f"    skip non-holster: {title}")
+            continue
+        try:
+            page_html = get_html(rec["url"])
+            label, variants = qvo_fitment(page_html, make, price, avail)
+            text = page_text(page_html)
+            m = re.search(r"lead time of\s*(\d+)\s*[-–]\s*(\d+)\s*weeks", text, re.I)
+            if m and not rec["quick"]:
+                rec["ship"] = rec["lead"] = int(m.group(2)) * 5
+            if label and variants:
+                rec["opts"] = [{"name": label, "values": [v["model"] for v in variants]}]
+                rec["variants"] = variants
+                rec["nvariants"] = len(variants)
+        except Exception as e:
+            print(f"    page fetch failed {rec['url']}: {e}")
+        if not rec["variants"] and make:
+            rec["variants"] = [{"t": make, "p": price, "p2": price, "a": avail, "src": "fit-api",
+                                "make": make, "model": make}]
+            rec["nvariants"] = 1
+        if rec["quick"]:
+            rec["ship"] = 3
+        out.append(rec)
+        if len(out) % 25 == 0:
+            print(f"    {len(out)} holsters fetched")
+    print(f"  {site['name']}: {len(out)} holsters from the WooCommerce holsters category")
+    return out
+
 def scrape(keep_all=False):
+    previous = {}
+    if DATA.exists():
+        try:
+            for p in json.loads(DATA.read_text(encoding="utf-8")).get("products") or []:
+                previous.setdefault(p.get("site"), []).append(p)
+        except Exception as e:
+            print(f"  (could not read cached products: {e})")
     prods = []
     for s in SITES:
         print(f"scraping {s['name']} ...")
         try:
-            prods += scrape_trex(s) if s.get("kind") == "trex" else scrape_shopify(s)
+            kind = s.get("kind")
+            if kind == "trex":
+                got = scrape_trex(s)
+            elif kind == "qvo":
+                got = scrape_qvo(s)
+            else:
+                got = scrape_shopify(s)
         except Exception as e:
             print(f"  !! {s['name']} failed: {e}")
+            got = []
+        if not got and previous.get(s["name"]):
+            got = previous[s["name"]]
+            print(f"  {s['name']}: live scrape empty; reusing {len(got)} cached products")
+        prods += got
     DATA.parent.mkdir(exist_ok=True)
     DATA.write_text(json.dumps({"scraped_at": datetime.now().strftime("%Y-%m-%d %H:%M"), "products": prods}), encoding="utf-8")
     print(f"saved {len(prods)} products to {DATA}")
@@ -938,6 +1084,7 @@ def about_body(site):
 <h2>Shops</h2>
 <p>The index covers these shops:</p>
 <ul>{shops}</ul>
+{unscrapable_html()}
 <h2>How it works</h2>
 <p>An automated scraper reads each shop's public product data every day, around 5am Pacific, and the static site is rebuilt from that data. Prices, stock, and ship times can lag behind the shop, so confirm them on the shop's page before you buy.</p>
 <h2>What the filters mean</h2>
@@ -954,6 +1101,16 @@ def about_body(site):
 <h2>The list is my opinion</h2>
 <p>The list of shops is based on my personal opinions. There are likely other great holster makers that aren't listed, just because they haven't come across my radar yet. Leaving a shop out isn't a judgment against it.</p>
 </div>'''
+
+def unscrapable_html():
+    if not UNSCRAPABLE:
+        return ""
+    items = "".join(
+        f'<li><a href="{E(s["url"])}" rel="noopener">{E(s["name"])}</a> — {E(s["note"])}</li>'
+        for s in UNSCRAPABLE)
+    return f'''<h2>Unparseable bitches that make good holsters</h2>
+<p>These shops make good holsters, but I could not get a reliable product feed, so they are not in the index.</p>
+<ul>{items}</ul>'''
 
 def about_ld(site, desc):
     crumbs = [("Home", ""), ("About", "about/")]

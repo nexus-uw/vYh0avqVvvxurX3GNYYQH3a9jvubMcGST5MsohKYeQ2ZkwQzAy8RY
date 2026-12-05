@@ -1,12 +1,15 @@
 # Holster Index
 
-A static site that compares pistol holsters from five shops:
+A static site that compares pistol holsters from these shops:
 
 - Safariland
 - Tier 1 Concealed
 - LAS Concealment
 - T.REX Arms
 - Tenicor
+- QVO Tactical
+
+MWT is linked on the About page and is not in the index: its Shopify product feed does not return a catalog.
 
 Each listing keeps the shop's price, stock, shipping lead time, and carry style (IWB, appendix, OWB, alt carry, duty), plus gun fitment normalized to a make and model. `holsters.py` is a Python 3 standard-library scraper and site builder. It reads and writes `data/products.json` and writes the site to `dist/` (including `.nojekyll`, `robots.txt`, `sitemap.xml`, `llms.txt`, and `data/*.json`).
 
