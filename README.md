@@ -8,7 +8,8 @@ A static site that compares pistol holsters from these shops:
 - T.REX Arms
 - Tenicor
 - QVO Tactical
-- MWT
+
+MWT is linked on the About page and is not in the index: its holster pages do not list gun fitment.
 
 Each listing keeps the shop's price, stock, shipping lead time, and carry style (IWB, appendix, OWB, alt carry, duty), plus gun fitment normalized to a make and model. `holsters.py` is a Python 3 standard-library scraper and site builder. It reads and writes `data/products.json` and writes the site to `dist/` (including `.nojekyll`, `robots.txt`, `sitemap.xml`, `llms.txt`, and `data/*.json`).
 

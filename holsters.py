@@ -23,11 +23,12 @@ SITES = [  # add any Shopify shop here
     {"name": "T.REX Arms",       "url": "https://www.trex-arms.com", "kind": "trex"},
     {"name": "Tenicor",          "url": "https://tenicor.com", "pages": True},
     {"name": "QVO Tactical",    "url": "https://qvotactical.com", "kind": "qvo"},
-    {"name": "MWT",             "url": "https://www.mwtsmn.com", "kind": "mwt"},
 ]
 # Shops with no feed we can index. Listed on the About page, not scraped.
-# Empty for now; unscrapable_html() hides the section until a shop is added back.
-UNSCRAPABLE = []
+UNSCRAPABLE = [
+    {"name": "MWT", "url": "https://www.mwtsmn.com/",
+     "note": "The holster pages don't list which guns each holster fits, so it can't be filtered by make and model."},
+]
 # Note: these shops' bot protection challenges browser-looking user agents, so identify honestly.
 UA = "holster-index/1.0 (personal price index; 1 req/sec)"
 # MWT's collection JSON answers a normal browser UA; the honest indexer UA is rate-limited.
@@ -880,10 +881,110 @@ def snorm(s):
     s = fnorm(s).replace("h&k", "hk").replace("s&w", "sw").replace("m&p", "mp")
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 
+# QVO dropdown labels that the generic model list does not name. Order matters.
+QVO_RULES = [
+    (r"\b2k11 ?pro\b", "Kimber", "2K11 Pro"),
+    (r"\b2k11\b", "Kimber", "2K11"),
+    (r"\bkds9c\b", "Kimber", "KDS9C"),
+    (r"\bcds9\b", "Kimber", "CDS9"),
+    (r"\boz9 compact\b", "ZEV", "OZ9 Compact"),
+    (r"\boz9 full", "ZEV", "OZ9 Full Size"),
+    (r"\boz9 competition\b", "ZEV", "OZ9 Competition"),
+    (r"\bpolymer 80 compact\b", "Polymer 80", "Compact"),
+    (r"\bpolymer 80 full", "Polymer 80", "Full Size"),
+    (r"\bpolymer 80 competition\b", "Polymer 80", "Competition"),
+    (r"\baxe c\b", "Bul Armory", "Axe C"),
+    (r"\baxe fs\b", "Bul Armory", "Axe FS"),
+    (r"\bedc fs\b", "Bul Armory", "EDC FS"),
+    (r"tac&pro|tac comp", "Bul Armory", "TAC Pro"),
+    (r"\bultralight\b", "Bul Armory", "Ultralight"),
+    (r"\bxp 3c\b", "Fusion Firearms", "XP 3C"),
+    (r"\bxp pro\b", "Fusion Firearms", "XP Pro"),
+    (r"\bmasada\b", "IWI", "Masada"),
+    (r"\bmc2sc\b", "Mossberg", "MC2sc"),
+    (r"\bmc2c\b", "Mossberg", "MC2c"),
+    (r"\bh9\b", "Daniel Defense", "H9"),
+    (r"\b2311 compact\b", "OA Defense", "2311 Compact"),
+    (r"\b2311\b", "OA Defense", "2311"),
+    (r"\barchon\b", "Archon", "Type B"),
+    (r"\b5\.7\b", "FN", "Five-seveN"),
+    (r"\bradian\b", "Canik", "Radian"),
+    (r"\brival\b", "Canik", "Rival"),
+    (r"\btti\b", "Canik", "TTI"),
+    (r"\bsa-?35\b", "Springfield", "SA-35"),
+    (r"\b2011 \(3\.5", "1911", '1911 Officer 3-3.5"'),
+    (r"\b2011 \(4(?:\.25)?\b", "1911", '1911 Commander 4.25"'),
+    (r"\b2011 \(5", "1911", '1911 Government 5"'),
+    (r"mischief machine.*(fuse|xxl)|fdez|\bfuse\b", "Sig Sauer", "P365 Fuse"),
+    (r"icarus ace 365 xl|icarus 365 xl", "Sig Sauer", "P365 XMacro"),
+    (r"icarus (ace )?365|365 hybrid", "Sig Sauer", "P365"),
+    (r"\bicarus 311\b", "2011", "2011"),
+]
+QVO_RULES_C = [(re.compile(rx), mk, md) for rx, mk, md in QVO_RULES]
+
+def qvo_canon(text, hint=""):
+    """One QVO firearm option, lights stripped, as canonical (make, model) pairs."""
+    base = re.sub(r"\s*\(\s*\+\s*\$\s*[\d,.]+\s*\)\s*$", "", text or "")
+    base = re.split(r"\s+w/", base, maxsplit=1)[0].strip()
+    n = fnorm(base).replace("″", '"').replace("“", '"').replace("”", '"')
+    if not n or n == "none" or n == "cz":
+        return []
+    out = []
+    def add(mk, md):
+        if (mk, md) not in out:
+            out.append((mk, md))
+    for rx, mk, md in QVO_RULES_C:
+        if rx.search(n):
+            add(mk, md)
+    if any(md == "2K11 Pro" for _, md in out):
+        out = [pair for pair in out if pair[1] != "2K11"]
+    if any(md == "P365 XMacro" for _, md in out):
+        out = [pair for pair in out if pair[1] != "P365"]
+    # "FDEZ XXL" is a macro-length P365 grip, not the Fuse.
+    if re.search(r"fdez|xxl", n) and not re.search(r"\bfuse\b", n):
+        out = [(mk, "P365 XMacro" if md == "P365 Fuse" else md) for mk, md in out]
+    if out:
+        return out
+    if re.match(r"^g\d", n):
+        expanded = re.sub(r"\bg(?=\d)", "glock ", n).replace("/", " glock ")
+        for md in models_in("Glock", expanded, raw_fallback=False):
+            add("Glock", md)
+        if out:
+            return out
+    for mk in detect_makes(base) or detect_makes(hint, title_only=True):
+        mk = canon_make(mk)
+        for md in models_in(mk, base, raw_fallback=False):
+            add(mk, md)
+    return out
+
 def enrich(p):
     ctx = detect_makes(f"{p['title']} {p.get('type','')}", title_only=True)
     mk, md = list(ctx), []
+    if p.get("site") == "QVO Tactical" and not p.get("variants"):
+        for make, model in qvo_canon(p.get("title") or ""):
+            k = f"{make}|{model}"
+            if make not in mk:
+                mk.append(make)
+            if k not in md:
+                md.append(k)
     for v in p["variants"]:
+        if p.get("site") == "QVO Tactical":
+            pairs = qvo_canon(v.get("model") or v.get("t") or "", v.get("make") or "")
+            keys, makes = [], []
+            for make, model in pairs:
+                k = f"{make}|{model}"
+                if k not in keys:
+                    keys.append(k)
+                if make not in makes:
+                    makes.append(make)
+            v["m"] = keys
+            for m in makes:
+                if m not in mk:
+                    mk.append(m)
+            for k in keys:
+                if k not in md:
+                    md.append(k)
+            continue
         if v.get("src") == "fit-api":
             m = canon_make(v["make"])
             if m.lower() in ("n/a", "na", "other", "universal", ""):
